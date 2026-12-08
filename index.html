@@ -1,1 +1,266 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>貸款月付試算 V3</title>
+<style>
+:root{color-scheme:light;--ink:#172b2a;--muted:#4d6562;--line:#d5e2df;--accent:#08614f;--tint:#e7f5ef}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f7f5;color:var(--ink);font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif}
+main{width:min(1080px,calc(100% - 32px));margin:36px auto}
+header{padding:28px 32px;background:#123e36;color:white;border-radius:18px}
+h1,h2,p{margin:0}h1{font-size:clamp(28px,5vw,42px);line-height:1.25}header p{color:#daede6;margin-top:8px}
+.panel{background:white;border:1px solid var(--line);border-radius:16px;padding:22px;margin-top:16px}
+h2{font-size:21px;margin-bottom:12px}
+.grid,.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+label{display:block;font-weight:650}input,select,button{font:inherit}
+input,select{display:block;width:100%;height:44px;margin-top:4px;padding:6px 10px;border:1px solid #a6bcb6;border-radius:8px;background:white;color:var(--ink)}
+small,.note{color:var(--muted);font-size:.88rem}
+button{margin-top:14px;padding:9px 20px;border:0;border-radius:8px;background:var(--accent);color:white;font-weight:700;cursor:pointer}
+:focus-visible{outline:3px solid #338e7c;outline-offset:3px}
+.field-error{display:block;color:#a12828;font-size:.88rem}.field-error[hidden]{display:none}button:disabled{opacity:.45;cursor:default}.pagination{display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.error{color:#a12828;margin-top:8px}
+.metrics article{background:var(--tint);padding:14px;border-radius:10px}
+.metrics strong{display:block;color:#075646;font-size:clamp(20px,3vw,28px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.summary{margin-top:12px}
+.scroll{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:separate;border-spacing:0;width:100%;min-width:650px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:8px 12px;white-space:nowrap;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+thead th{position:sticky;top:0;background:#e7f5ef}
+tbody tr:nth-child(even){background:#f7faf9}
+tbody tr.grace{background:#fff5df}
+details{margin-top:16px}summary{cursor:pointer;font-weight:650}details p{margin-top:8px}
+@media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:1fr}header,.panel{padding:17px}}
+@media(max-width:400px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>貸款月付試算 V3</h1><p>比較每月還款、總利息與總費用年百分率。金額以新臺幣計算。</p></header>
+<section class="panel" aria-labelledby="conditions">
+<h2 id="conditions">貸款條件</h2>
+<form id="loan" novalidate>
+<div class="grid">
+<label>貸款金額（萬元）<input name="amount" type="number" min="1" max="9999" step="1" value="120" required><small>1～9,999 萬元</small></label>
+<label>貸款期間（月）<input name="months" type="number" min="1" max="480" value="120" required><small>1～480 個月，含寬限期</small></label>
+<label>機動利率（%）<input name="rate" type="number" min="0" step="0.001" value="2" required><small>最多小數點後 3 位</small></label>
+<label>手續費用（元）<input name="fee" type="number" min="0" step="1" value="10000" required><small>例如撥款當天收取的開辦費</small></label>
+<label>還款方式<select name="method"><option value="annuity">本息平均攤還</option><option value="principal">本金平均攤還</option><option value="bullet">按月繳息屆期還款</option></select><small>屆期還款為 12 個月短期貸款</small></label>
+<label>寬限期（月）<input name="grace" type="number" min="0" max="119" value="0" required><small id="graceHint">0～119 個月，0 代表無寬限期</small></label>
+</div>
+<button type="submit">開始試算</button>
+<p class="error" id="error" role="alert" hidden></p>
+</form>
+</section>
+<div id="result">
+<section class="panel" aria-labelledby="overview">
+<h2 id="overview">試算結果</h2>
+<div class="metrics" aria-live="polite">
+<article><span id="paymentLabel">每月應繳</span><strong id="payment"></strong><small id="paymentNote"></small></article>
+<article>總累積利息<strong id="interest"></strong><small>利息合計，費用另列</small></article>
+<article>總費用年百分率（APR）<strong id="apr"></strong><small>以撥款日淨收金額與每月付款換算</small></article>
+</div>
+<p id="summary" class="note summary"></p>
+</section>
+<section class="panel" aria-labelledby="schedule">
+<h2 id="schedule">逐月還款明細</h2>
+<p id="scheduleNote" class="note"></p>
+<div class="scroll" tabindex="0" role="region" aria-label="逐月還款明細，可捲動">
+<table aria-describedby="scheduleNote">
+<thead><tr><th scope="col">期數</th><th scope="col">當月應繳（元）</th><th scope="col">本金（元）</th><th scope="col">利息（元）</th><th scope="col">剩餘本金（元）</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+<nav class="pagination" aria-label="還款明細分頁"><button type="button" id="previous">上一頁</button><span id="pageInfo" aria-live="polite"></span><button type="button" id="next">下一頁</button></nav>
+<details><summary>還款方式與試算假設</summary>
+<p>本息平均攤還的月付固定。選擇本金平均攤還時，每月還固定本金，利息隨欠款下降。寬限期內只付利息，期滿後用剩餘月份攤還本金。按月繳息屆期還款的期間為 12 個月，每月按本金計息，第 12 期一次償還全部本金與當期利息。</p>
+<p>以輸入的機動年利率除以 12 計算月利息，整段期間暫以此利率試算；利率調整後請重新輸入試算。費用視為撥款當天支付，APR 以每月現金流的內部報酬率換算為有效年率。所有金額以 Math.round 四捨五入顯示至整元，合計與 APR 以未四捨五入的金額計算，各列顯示金額相加可能有進位差異。銀行實際計息天數、費用收取時間與進位規則可能影響結果。</p>
+</details>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+function calculate(principal, months, annualRate, fee, grace, method) {
+  const rate = annualRate / 1200;
+  const periods = months - grace;
+  const logRate = Math.log1p(rate);
+  const annuity = rate === 0 ? principal / periods
+    : principal * (rate / -Math.expm1(-periods * logRate));
+  const rows = [];
+  let balance = principal;
+  let totalInterest = 0;
 
+  for (let month = 1; month <= months; month++) {
+    const interest = balance * rate;
+    const remaining = months - month;
+    let nextBalance = balance;
+    if (method === "bullet") {
+      nextBalance = month === months ? 0 : principal;
+    } else if (month > grace) {
+      // For an annuity, the remaining balance is the value of future payments.
+      nextBalance = method === "principal" || rate === 0
+        ? principal * remaining / periods
+        : principal * (Math.expm1(-remaining * logRate) / Math.expm1(-periods * logRate));
+    }
+    const paidPrincipal = balance - nextBalance;
+    const payment = month > grace && method === "annuity" ? annuity : paidPrincipal + interest;
+    rows.push({ month, interest, principal: paidPrincipal, payment, balance: nextBalance });
+    totalInterest += interest;
+    balance = nextBalance;
+  }
+
+  // Solve in log-rate space so the discount and annual conversion stay stable.
+  const net = principal - fee;
+  const presentValue = log => rows.reduce((sum, row) =>
+    sum + row.payment * Math.exp(-row.month * log), 0);
+  let low = 0;
+  let high = 1;
+  if (!Number.isFinite(totalInterest) || !Number.isFinite(presentValue(0))) {
+    throw new RangeError("利率超出可試算的數值範圍。");
+  }
+  while (presentValue(high) > net) high *= 2;
+  for (let i = 0; i < 75; i++) {
+    const mid = (low + high) / 2;
+    if (presentValue(mid) > net) low = mid;
+    else high = mid;
+  }
+  const apr = rate === 0 && fee === 0 ? 0 : Math.expm1(12 * (low + high) / 2) * 100;
+  if (!Number.isFinite(apr)) throw new RangeError("利費率超出可試算的數值範圍。");
+  return { rows, totalInterest, apr };
+}
+
+const form = document.getElementById("loan");
+const fields = form.elements;
+const byId = id => document.getElementById(id);
+const integerMoney = new Intl.NumberFormat("zh-TW", {maximumFractionDigits:0});
+const money = {format: value => integerMoney.format(Math.round(value))};
+const dollars = value => money.format(value) + " 元";
+const percent = new Intl.NumberFormat("zh-TW", {minimumFractionDigits:2, maximumFractionDigits:4});
+
+const numericFields = ["amount", "months", "rate", "fee", "grace"];
+for (const name of numericFields) {
+  const message = document.createElement("small");
+  message.id = name + "Error";
+  message.className = "field-error";
+  message.hidden = true;
+  message.setAttribute("aria-live", "polite");
+  fields[name].insertAdjacentElement("afterend", message);
+  fields[name].setAttribute("aria-describedby", message.id);
+}
+let scheduleRows = [];
+let scheduleGrace = 0;
+let currentPage = 0;
+
+function refreshConstraints() {
+  const bullet = fields.method.value === "bullet";
+  if (bullet) {
+    fields.months.value = "12";
+    fields.grace.value = "0";
+  }
+  fields.months.disabled = bullet;
+  fields.grace.disabled = bullet;
+  const months = fields.months.valueAsNumber;
+  const maxGrace = Number.isInteger(months) && months >= 1 && months <= 480 ? months - 1 : 479;
+  fields.grace.max = maxGrace;
+  byId("graceHint").textContent = bullet ? "屆期還款期間按月繳息，無另設寬限期" : "0～" + maxGrace + " 個月，0 代表無寬限期";
+  for (const name of numericFields) {
+    const input = fields[name];
+    input.setCustomValidity("");
+    let message = "";
+    if (!input.disabled) {
+      const [coefficient, exponent = "0"] = input.value.toLowerCase().split("e");
+      const decimalPlaces = Math.max(0, (coefficient.split(".")[1] || "").length - Number(exponent));
+      if (name === "rate" && decimalPlaces > 3) {
+        message = "機動利率最多接受小數點後 3 位";
+      } else if (name !== "rate" && (input.value.includes(".") || (Number.isFinite(input.valueAsNumber) && !Number.isInteger(input.valueAsNumber)))) {
+        message = "不可接受小數點";
+      } else if (input.validity.badInput || !input.value) {
+        message = "請輸入整數";
+      } else if ((!Number.isFinite(input.valueAsNumber) || Math.abs(input.valueAsNumber) > Number.MAX_SAFE_INTEGER)) {
+        message = "請輸入有效範圍內的整數";
+      } else if (input.valueAsNumber < Number(input.min) || (input.max && input.valueAsNumber > Number(input.max))) {
+        message = "請輸入 " + input.min + (input.max ? "～" + input.max : " 以上") + " 的整數";
+      } else if (name === "fee" && input.valueAsNumber >= fields.amount.valueAsNumber * 10000) {
+        message = "手續費用須低於貸款金額";
+      }
+    }
+    input.setCustomValidity(message);
+    input.setAttribute("aria-invalid", message ? "true" : "false");
+    byId(name + "Error").textContent = message;
+    byId(name + "Error").hidden = !message;
+  }
+}
+
+function renderPage() {
+  const pages = Math.ceil(scheduleRows.length / 12);
+  const start = currentPage * 12;
+  byId("rows").innerHTML = scheduleRows.slice(start, start + 12).map(row => {
+    const inGrace = row.month <= scheduleGrace;
+    const label = row.month + (inGrace ? "（寬限）" : "");
+    const amounts = [row.payment, row.principal, row.interest, row.balance];
+    return '<tr class="' + (inGrace ? "grace" : "") + '"><td>' + label + "</td>" +
+      amounts.map(value => "<td>" + money.format(value) + "</td>").join("") + "</tr>";
+  }).join("");
+  byId("pageInfo").textContent = "第 " + (currentPage + 1) + "／" + pages + " 頁（第 " + (start + 1) + "～" + Math.min(start + 12, scheduleRows.length) + " 期）";
+  byId("previous").disabled = currentPage === 0;
+  byId("next").disabled = currentPage >= pages - 1;
+}
+byId("previous").addEventListener("click", () => {
+  if (currentPage > 0) { currentPage--; renderPage(); }
+});
+byId("next").addEventListener("click", () => {
+  if ((currentPage + 1) * 12 < scheduleRows.length) { currentPage++; renderPage(); }
+});
+
+function render() {
+  const principal = fields.amount.valueAsNumber * 10000;
+  const months = fields.months.valueAsNumber;
+  const grace = fields.grace.valueAsNumber;
+  const fee = fields.fee.valueAsNumber;
+  const method = fields.method.value;
+  const { rows, totalInterest, apr } = calculate(principal, months, fields.rate.valueAsNumber, fee, grace, method);
+  const first = rows[grace];
+  const last = rows[months - 1];
+  const varying = money.format(first.payment) !== money.format(last.payment);
+  byId("paymentLabel").textContent = grace ? "寬限期後月付" : "每月應繳";
+  byId("payment").textContent = dollars(first.payment);
+  const trend = method === "bullet" ? "前 11 期每月繳息，末期本息合計 " + dollars(last.payment) : varying ? "攤還首期金額，末期降至 " + dollars(last.payment) : "每月固定";
+  byId("paymentNote").textContent = grace ? trend + "。寬限期每月 " + dollars(rows[0].payment) : trend;
+  byId("interest").textContent = dollars(totalInterest);
+  byId("apr").textContent = percent.format(apr) + "%";
+  byId("summary").textContent = "手續費用 " + dollars(fee) + "｜還款與費用合計 " + dollars(principal + totalInterest + fee);
+  byId("scheduleNote").textContent = "共 " + months + " 期" + (grace ? "，前 " + grace + " 期為寬限期。" : "。");
+  scheduleRows = rows;
+  scheduleGrace = grace;
+  currentPage = 0;
+  renderPage();
+}
+
+function update() {
+  try {
+    render();
+    byId("error").hidden = true;
+    byId("result").hidden = false;
+  } catch (error) {
+    byId("error").textContent = error.message;
+    byId("error").hidden = false;
+    byId("result").hidden = true;
+  }
+}
+form.addEventListener("input", () => {
+  refreshConstraints();
+  byId("result").hidden = true;
+  byId("error").hidden = true;
+});
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  refreshConstraints();
+  if (form.reportValidity()) update();
+});
+refreshConstraints();
+update();
+</script>
+</body>
+</html>
